@@ -1,1 +1,255 @@
-lab 5
+#свой GBT регрессор
+
+from ucimlrepo import fetch_ucirepo
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeRegressor
+
+# fetch dataset
+magic_gamma_telescope = fetch_ucirepo(id=159)
+# data (as pandas dataframes)
+X = magic_gamma_telescope.data.features
+y = magic_gamma_telescope.data.targets.values.ravel()
+
+#print(magic_gamma_telescope.metadata)
+#print(magic_gamma_telescope.variables)
+
+print(X.shape)
+print(X.columns)
+print(X.isna().sum())
+print(y.shape)
+values, counts = np.unique(y, return_counts=True)
+print(values, counts)
+#print(X.describe().T[['mean', 'std', 'min', 'max']])
+
+y_clf = (y == 'g').astype(int)
+print("class 1: ", y_clf.mean())
+
+X_train, X_test, y_clf_train, y_clf_test = train_test_split(
+    X, y_clf,
+    test_size=0.2,
+    random_state=42,
+    stratify = y_clf)
+
+class GBTRegressor:
+    def __init__(self, n_estimators=100, learning_rate=0.1, max_depth=3):
+        self.n_estimators = n_estimators
+        self.learning_rate = learning_rate
+        self.max_depth = max_depth
+        self.trees = []
+        self.F0 = None
+
+    def fit(self, X, y):
+        X = np.array(X)
+        y = np.array(y).ravel()
+        self.F0 = y.mean()
+        F = np.full(len(y), self.F0)
+
+        self.trees = []
+        for m in range(self.n_estimators):
+            r = y - F
+            tree = DecisionTreeRegressor(
+                max_depth=self.max_depth, random_state=0
+            )
+            tree.fit(X, r)
+
+            F += self.learning_rate * tree.predict(X)
+            self.trees.append(tree)
+        return self
+    def predict(self, X):
+        X = np.asarray(X)
+        F = np.full(len(X), self.F0)
+        for tree in self.trees:
+            F += self.learning_rate * tree.predict(X)
+        return F
+
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+from sklearn.ensemble import GradientBoostingRegressor
+
+# --- РЕГРЕССИОННЫЕ данные ---
+target_col = 'fLength'
+y_reg = X[target_col].values
+X_reg = X.drop(columns=[target_col]).copy()
+
+Xr_tr, Xr_te, yr_tr, yr_te = train_test_split(
+    X_reg, y_reg, test_size=0.2, random_state=42
+)
+
+# --- My GBTRegressor ---
+gbt_reg = GBTRegressor(n_estimators=100, learning_rate=0.1, max_depth=3)
+gbt_reg.fit(Xr_tr, yr_tr)
+pred = gbt_reg.predict(Xr_te)
+
+print("=== My  GBTRegressor ===")
+print("MSE :", round(mean_squared_error(yr_te, pred), 4))
+print("MAE :", round(mean_absolute_error(yr_te, pred), 4))
+print("R²  :", round(r2_score(yr_te, pred), 4))
+
+# --- sklearn --------
+sk_reg = GradientBoostingRegressor(
+    n_estimators=100, learning_rate=0.1, max_depth=3, random_state=42
+)
+sk_reg.fit(Xr_tr, yr_tr)
+sk_pred = sk_reg.predict(Xr_te)
+
+print("\n=== sklearn GradientBoostingRegressor ===")
+print("MSE :", round(mean_squared_error(yr_te, sk_pred), 4))
+print("MAE :", round(mean_absolute_error(yr_te, sk_pred), 4))
+print("R²  :", round(r2_score(yr_te, sk_pred), 4))
+
+# --- xgboost --------
+from xgboost import XGBRegressor
+xgb_reg = XGBRegressor(
+    n_estimators=100, learning_rate=0.1, max_depth=3, random_state=42
+)
+xgb_reg.fit(Xr_tr, yr_tr)
+xgb_pred = xgb_reg.predict(Xr_te)
+
+print("=== XGBoostRegressor ===")
+print("MSE :", round(mean_squared_error(yr_te, xgb_pred), 4))
+print("MAE :", round(mean_absolute_error(yr_te, xgb_pred), 4))
+print("R²  :", round(r2_score(yr_te, xgb_pred), 4))
+
+______________________________________________________________________
+
+
+# lab_5_classifier.py
+from ucimlrepo import fetch_ucirepo
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.metrics import (
+    roc_auc_score, f1_score, precision_score, recall_score,
+    classification_report, confusion_matrix
+)
+
+# ========== 1. Загрузка и подготовка ==========
+dataset = fetch_ucirepo(id=159)
+X = dataset.data.features
+y_raw = dataset.data.targets.values.ravel()
+
+y_clf = (y_raw == 'g').astype(int)
+X_clf = X.copy()
+
+Xc_tr, Xc_te, yc_tr, yc_te = train_test_split(
+    X_clf, y_clf,
+    test_size=0.2,
+    random_state=42,
+    stratify=y_clf
+)
+
+print("Train:", Xc_tr.shape, "| Test:", Xc_te.shape)
+print("Доли классов в train:", np.bincount(yc_tr) / len(yc_tr))
+print("Доли классов в test :", np.bincount(yc_te) / len(yc_te))
+
+# ========== 2. Свой GBTClassifier ==========
+class GBTClassifier:
+    def __init__(self, n_estimators=100, learning_rate=0.1, max_depth=3):
+        self.n_estimators = n_estimators
+        self.learning_rate = learning_rate
+        self.max_depth = max_depth
+        self.trees = []
+        self.F0 = None
+
+    def _sigmoid(self, z):
+        return 1.0 / (1.0 + np.exp(-z))
+
+    def fit(self, X, y):
+        X = np.asarray(X)
+        y = np.asarray(y).ravel()
+
+        # 1. Стартовый логит = log-odds среднего
+        p_mean = y.mean()
+        self.F0 = np.log(p_mean / (1 - p_mean))
+        F = np.full(len(y), self.F0)
+
+        self.trees = []
+        for m in range(self.n_estimators):
+            # 2. Вероятности и остаток (антиградиент log loss)
+            p = self._sigmoid(F)
+            r = y - p
+
+            # 3. Слабое дерево на остатках
+            tree = DecisionTreeRegressor(
+                max_depth=self.max_depth, random_state=0
+            )
+            tree.fit(X, r)
+
+            # 4. Обновление логита
+            F += self.learning_rate * tree.predict(X)
+            self.trees.append(tree)
+        return self
+
+    def predict_proba(self, X):
+        X = np.asarray(X)
+        F = np.full(len(X), self.F0)
+        for tree in self.trees:
+            F += self.learning_rate * tree.predict(X)
+        p = self._sigmoid(F)
+        return np.column_stack([1 - p, p])   # [P(h), P(g)]
+
+    def predict(self, X):
+        return (self.predict_proba(X)[:, 1] >= 0.5).astype(int)
+
+
+# ========== 3. Обучение и метрики ==========
+gbt_clf = GBTClassifier(n_estimators=100, learning_rate=0.1, max_depth=3)
+gbt_clf.fit(Xc_tr, yc_tr)
+
+y_proba = gbt_clf.predict_proba(Xc_te)[:, 1]
+y_pred  = gbt_clf.predict(Xc_te)
+
+print("\n=== Свой GBTClassifier ===")
+print("ROC-AUC  :", round(roc_auc_score(yc_te, y_proba), 4))
+print("F1       :", round(f1_score(yc_te, y_pred), 4))
+print("Precision:", round(precision_score(yc_te, y_pred), 4))
+print("Recall   :", round(recall_score(yc_te, y_pred), 4))
+print("\nConfusion matrix:\n", confusion_matrix(yc_te, y_pred))
+print("\nReport:\n", classification_report(yc_te, y_pred,
+                                          target_names=['hadron', 'gamma']))
+
+
+# ========== 4. sklearn эталон ==========
+from sklearn.ensemble import GradientBoostingClassifier
+
+sk_clf = GradientBoostingClassifier(
+    n_estimators=100, learning_rate=0.1, max_depth=3, random_state=42
+)
+sk_clf.fit(Xc_tr, yc_tr)
+sk_proba = sk_clf.predict_proba(Xc_te)[:, 1]
+sk_pred  = sk_clf.predict(Xc_te)
+
+print("=== sklearn GradientBoostingClassifier ===")
+print("ROC-AUC  :", round(roc_auc_score(yc_te, sk_proba), 4))
+print("F1       :", round(f1_score(yc_te, sk_pred), 4))
+print("Precision:", round(precision_score(yc_te, sk_pred), 4))
+print("Recall   :", round(recall_score(yc_te, sk_pred), 4))
+
+
+# ========== 5. XGBoost ==========
+from xgboost import XGBClassifier
+
+xgb_clf = XGBClassifier(
+    n_estimators=100, learning_rate=0.1, max_depth=3,
+    eval_metric='logloss', random_state=42
+)
+xgb_clf.fit(Xc_tr, yc_tr)
+xgb_proba = xgb_clf.predict_proba(Xc_te)[:, 1]
+xgb_pred  = xgb_clf.predict(Xc_te)
+
+print("=== XGBoostClassifier ===")
+print("ROC-AUC  :", round(roc_auc_score(yc_te, xgb_proba), 4))
+print("F1       :", round(f1_score(yc_te, xgb_pred), 4))
+print("Precision:", round(precision_score(yc_te, xgb_pred), 4))
+print("Recall   :", round(recall_score(yc_te, xgb_pred), 4))
+
+
+
+
+
+
+
+
